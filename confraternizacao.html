@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Confraternização Família ICR</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+    <link rel="stylesheet" href="style.css?v=2026092403">
+<style>
+:root{--verde:#5a0f1a;--verde-escuro:#2e060c;--verde-medio:#8a1c2b;--creme:#f6e3b0;--creme-claro:#fff8ea;--dourado:#9a7424;--border:#e6d3a3}
+body{background:radial-gradient(circle at 20% 0,#7a1424,#2e060c 70%) fixed}
+::placeholder{color:#6d6a5c;opacity:1}
+.container{border:2px solid #c9a96a}
+.container h1{font-family:"Cormorant Garamond",serif;color:var(--verde);text-align:center;margin:0 0 1.5rem;font-size:2rem}
+.btn-submit{background:linear-gradient(135deg,#e6c77d,#b8903f);color:#3e0a12}
+.btn-submit:hover{filter:brightness(1.08)}
+</style>
+</head>
+<body>
+<main class="pagina">
+    <aside class="banner-col">
+        <img src="banner.jpeg" alt="Confraternização Família ICR — Dia 31/12 às 20:00h — Prosseguindo e Vencendo" class="banner-img">
+    </aside>
+    <div class="container">
+        <h1>Faça sua inscrição</h1>
+
+        <form id="form">
+            <div class="form-group">
+                <label for="nome"><span class="material-icons">person</span> Nome *</label>
+                <input id="nome" required maxlength="120" placeholder="Seu nome completo">
+            </div>
+
+            <div class="form-group">
+                <label for="sozinho"><span class="material-icons">groups</span> Irá sozinho? *</label>
+                <select id="sozinho" required>
+                    <option value="sim">Sim — R$ 20,00</option>
+                    <option value="nao">Não, levarei família — R$ 50,00 (qualquer quantidade)</option>
+                </select>
+            </div>
+
+            <div id="familia" class="hidden">
+                <div class="form-group">
+                    <label for="adultos"><span class="material-icons">man</span> Adultos (contando com você)</label>
+                    <input id="adultos" type="number" min="1" max="30" value="2">
+                </div>
+                <div class="form-group">
+                    <label for="criancas"><span class="material-icons">child_care</span> Crianças</label>
+                    <input id="criancas" type="number" min="0" max="30" value="0">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="celula"><span class="material-icons">diversity_3</span> Célula *</label>
+                <select id="celula" required>
+                    <option value="">Selecione sua célula...</option>
+                    <option>Matriz (São João de Meriti | BF)</option>
+                    <option>300</option>
+                    <option>Duque de Caxias</option>
+                    <option>Mesquita-RJ</option>
+                    <option>Queimados - Nova Iguaçu</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="telefone"><span class="material-icons">phone</span> Telefone *</label>
+                <input id="telefone" type="tel" required maxlength="15" placeholder="(00) 00000-0000">
+            </div>
+
+            <p><strong>Total: <span id="total">R$ 20,00</span></strong></p>
+            <p id="msg" role="alert"></p>
+            <button class="btn-submit" id="enviar">Confirmar inscrição</button>
+        </form>
+    </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const sozinho = () => $('sozinho').value === 'sim';
+
+function atualizar() {
+    $('familia').classList.toggle('hidden', sozinho());
+    $('total').textContent = sozinho() ? 'R$ 20,00' : 'R$ 50,00';
+}
+$('sozinho').onchange = atualizar;
+atualizar();
+
+$('telefone').oninput = e => {
+    const n = e.target.value.replace(/\D/g, '').slice(0, 11);
+    e.target.value = n.length > 7 ? `(${n.slice(0,2)}) ${n.slice(2,7)}-${n.slice(7)}`
+                   : n.length > 2 ? `(${n.slice(0,2)}) ${n.slice(2)}` : n;
+};
+
+$('form').onsubmit = async e => {
+    e.preventDefault();
+    $('enviar').disabled = true;
+    try {
+        const r = await fetch('confraternizacao.php', {
+            method: 'POST',
+            body: JSON.stringify({
+                nome: $('nome').value, sozinho: sozinho(),
+                adultos: $('adultos').value, criancas: $('criancas').value,
+                celula: $('celula').value, telefone: $('telefone').value,
+            }),
+        });
+        const d = await r.json();
+        if (d.status === 'success') {
+            const pix = d.pix;
+            $('form').innerHTML = `<h2>Inscrição registrada!</h2><p>Valor: <strong>R$ ${d.valor.toFixed(2).replace('.', ',')}</strong></p><p>Guarde seu código: <strong>${d.codigo}</strong></p>` + (pix
+                ? `<div id="pix"><p>Pague com Pix para confirmar:</p><img alt="QR Code Pix" width="220" height="220" src="data:image/png;base64,${pix.qr_base64}"><p>Ou copie o código:</p><input id="copia" readonly value="${pix.copia_cola}"><button type="button" class="btn-submit" id="copiar">Copiar código Pix</button><p id="aguardando">Aguardando pagamento…</p></div>`
+                : '<p>Não foi possível gerar o Pix agora. Fale com a liderança informando seu código.</p>');
+            if (pix) {
+                $('copiar').onclick = () => { navigator.clipboard.writeText(pix.copia_cola); $('copiar').textContent = 'Copiado!'; };
+                const t = setInterval(async () => {
+                    try {
+                        const s = await (await fetch('confraternizacao.php?codigo=' + d.codigo)).json();
+                        if (s.pago) { clearInterval(t); $('pix').innerHTML = '<h2>Pagamento confirmado! 🎉</h2>'; }
+                    } catch (_) {}
+                }, 5000);
+            }
+            return;
+        }
+        $('msg').textContent = d.message;
+    } catch (_) {
+        $('msg').textContent = 'Erro de conexão. Tente novamente.';
+    }
+    $('enviar').disabled = false;
+};
+</script>
+</body>
+</html>
