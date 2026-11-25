@@ -24,6 +24,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 }
 
 $d = lerJson();
+
+// Pagar depois: acha a inscrição mais recente pelo telefone e devolve o Pix (reaproveita o pendente ou gera outro).
+if (($d['acao'] ?? '') === 'pagar') {
+    try {
+        $conn = db();
+        $stmt = $conn->prepare("SELECT codigo, nome, valor, status, mp_order_id FROM Confraternizacao_Virada_26_27 WHERE telefone = ? ORDER BY id DESC LIMIT 1");
+        $stmt->execute([formatarTelefone($d['telefone'] ?? '')]);
+        $i = $stmt->fetch();
+        if (!$i) responder(["status" => "error", "message" => "Não encontramos inscrição com esse telefone."]);
+        try {
+            if ($i['status'] !== 'pago' && $i['mp_order_id']) $i['status'] = sincronizarPagamento($conn, $i['mp_order_id']);
+        } catch (Exception $e) { error_log($e->getMessage()); }
+        $resp = ["status" => "success", "codigo" => $i['codigo'], "valor" => (float) $i['valor'], "nome" => explode(' ', $i['nome'])[0]];
+        if ($i['status'] === 'pago') responder($resp + ["pago" => true]);
+        try {
+            if ($i['status'] === 'pendente' && $i['mp_order_id']) {
+                $pm = mpChamar('GET', '/v1/orders/' . urlencode($i['mp_order_id']))['transactions']['payments'][0]['payment_method'];
+                $resp["pix"] = ['copia_cola' => $pm['qr_code'], 'qr_base64' => $pm['qr_code_base64']];
+            }
+        } catch (Exception $e) { error_log($e->getMessage()); }
+        if (empty($resp["pix"])) {
+            $conn->prepare("UPDATE Confraternizacao_Virada_26_27 SET status = 'pendente' WHERE codigo = ? AND status <> 'pago'")->execute([$i['codigo']]);
+            $resp["pix"] = criarPix($conn, $i['codigo'], $i['nome'], $i['valor'], $i['codigo'] . '-' . time());
+        }
+        responder($resp);
+    } catch (Exception $e) {
+        error_log("Confraternizacao pagar: " . $e->getMessage());
+        responder(["status" => "error", "message" => "Não foi possível gerar o Pix agora. Tente novamente em instantes."]);
+    }
+}
+
 $nome = trim($d['nome'] ?? '');
 $telefone = formatarTelefone($d['telefone'] ?? '');
 $celula = trim($d['celula'] ?? '');

@@ -11,11 +11,14 @@
 <style>
 :root{--verde:#5a0f1a;--verde-escuro:#2e060c;--verde-medio:#8a1c2b;--creme:#f6e3b0;--creme-claro:#fff8ea;--dourado:#9a7424;--border:#e6d3a3}
 body{background:radial-gradient(circle at 20% 0,#7a1424,#2e060c 70%) fixed}
-::placeholder{color:#6d6a5c;opacity:1}
+input::placeholder{color:#6d6a5c;opacity:1}
 .container{border:2px solid #c9a96a}
 .container h1{font-family:"Cormorant Garamond",serif;color:var(--verde);text-align:center;margin:0 0 1.5rem;font-size:2rem}
 .btn-submit{background:linear-gradient(135deg,#e6c77d,#b8903f);color:#3e0a12}
 .btn-submit:hover{filter:brightness(1.08)}
+.abas{display:flex;gap:.5rem;margin:0 0 1.5rem}
+.abas button{flex:1;padding:.6rem;border:1px solid #c9a96a;border-radius:8px;background:transparent;color:var(--verde);font:700 .95rem Nunito,sans-serif;cursor:pointer}
+.abas button.ativa{background:var(--verde);color:var(--creme)}
 </style>
 </head>
 <body>
@@ -25,6 +28,19 @@ body{background:radial-gradient(circle at 20% 0,#7a1424,#2e060c 70%) fixed}
     </aside>
     <div class="container">
         <h1>Faça sua inscrição</h1>
+        <div class="abas">
+            <button type="button" id="aba-nova" class="ativa">Nova inscrição</button>
+            <button type="button" id="aba-pagar">Já me inscrevi — pagar</button>
+        </div>
+
+        <form id="pagar" class="hidden">
+            <div class="form-group">
+                <label for="tel-pagar"><span class="material-icons">phone</span> Telefone da inscrição *</label>
+                <input id="tel-pagar" type="tel" required maxlength="15" placeholder="(00) 00000-0000">
+            </div>
+            <p id="msg-pagar" role="alert"></p>
+            <button class="btn-submit">Gerar Pix</button>
+        </form>
 
         <form id="form">
             <div class="form-group">
@@ -85,10 +101,53 @@ function atualizar() {
 $('sozinho').onchange = atualizar;
 atualizar();
 
-$('telefone').oninput = e => {
+const mascara = e => {
     const n = e.target.value.replace(/\D/g, '').slice(0, 11);
     e.target.value = n.length > 7 ? `(${n.slice(0,2)}) ${n.slice(2,7)}-${n.slice(7)}`
                    : n.length > 2 ? `(${n.slice(0,2)}) ${n.slice(2)}` : n;
+};
+$('telefone').oninput = $('tel-pagar').oninput = mascara;
+
+function aba(pagar) {
+    $('pagar').classList.toggle('hidden', !pagar);
+    $('form').classList.toggle('hidden', pagar);
+    $('aba-pagar').classList.toggle('ativa', pagar);
+    $('aba-nova').classList.toggle('ativa', !pagar);
+}
+$('aba-nova').onclick = () => aba(false);
+$('aba-pagar').onclick = () => aba(true);
+
+// Mostra o Pix no lugar do formulário e espera a confirmação do pagamento
+function mostrarPix(el, d, titulo) {
+    const pix = d.pix;
+    el.innerHTML = `<h2>${titulo}</h2><p>Valor: <strong>R$ ${d.valor.toFixed(2).replace('.', ',')}</strong></p>` + (pix
+        ? `<div id="pix"><p>Pague com Pix para confirmar:</p><img alt="QR Code Pix" width="220" height="220" src="data:image/png;base64,${pix.qr_base64}"><p>Ou copie o código:</p><input id="copia" readonly value="${pix.copia_cola}"><button type="button" class="btn-submit" id="copiar">Copiar código Pix</button><p id="aguardando">Aguardando pagamento…</p><p>Prefere pagar depois? Volte aqui e use a aba "Já me inscrevi — pagar" com seu telefone.</p></div>`
+        : '<p>Não foi possível gerar o Pix agora. Use a aba "Já me inscrevi — pagar" mais tarde ou fale com a liderança.</p>');
+    if (!pix) return;
+    $('copiar').onclick = () => { navigator.clipboard.writeText(pix.copia_cola); $('copiar').textContent = 'Copiado!'; };
+    const t = setInterval(async () => {
+        try {
+            const s = await (await fetch('confraternizacao.php?codigo=' + d.codigo)).json();
+            if (s.pago) { clearInterval(t); $('pix').innerHTML = '<h2>Pagamento confirmado! 🎉</h2>'; }
+        } catch (_) {}
+    }, 5000);
+}
+
+$('pagar').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button.btn-submit');
+    btn.disabled = true;
+    try {
+        const d = await (await fetch('confraternizacao.php', { method: 'POST', body: JSON.stringify({ acao: 'pagar', telefone: $('tel-pagar').value }) })).json();
+        if (d.status === 'success') {
+            if (d.pago) { $('pagar').innerHTML = `<h2>Pagamento confirmado! 🎉</h2><p>${d.nome}, sua inscrição já está paga.</p>`; return; }
+            return mostrarPix($('pagar'), d, `Olá, ${d.nome}!`);
+        }
+        $('msg-pagar').textContent = d.message;
+    } catch (_) {
+        $('msg-pagar').textContent = 'Erro de conexão. Tente novamente.';
+    }
+    btn.disabled = false;
 };
 
 $('form').onsubmit = async e => {
@@ -105,19 +164,7 @@ $('form').onsubmit = async e => {
         });
         const d = await r.json();
         if (d.status === 'success') {
-            const pix = d.pix;
-            $('form').innerHTML = `<h2>Inscrição registrada!</h2><p>Valor: <strong>R$ ${d.valor.toFixed(2).replace('.', ',')}</strong></p><p>Guarde seu código: <strong>${d.codigo}</strong></p>` + (pix
-                ? `<div id="pix"><p>Pague com Pix para confirmar:</p><img alt="QR Code Pix" width="220" height="220" src="data:image/png;base64,${pix.qr_base64}"><p>Ou copie o código:</p><input id="copia" readonly value="${pix.copia_cola}"><button type="button" class="btn-submit" id="copiar">Copiar código Pix</button><p id="aguardando">Aguardando pagamento…</p></div>`
-                : '<p>Não foi possível gerar o Pix agora. Fale com a liderança informando seu código.</p>');
-            if (pix) {
-                $('copiar').onclick = () => { navigator.clipboard.writeText(pix.copia_cola); $('copiar').textContent = 'Copiado!'; };
-                const t = setInterval(async () => {
-                    try {
-                        const s = await (await fetch('confraternizacao.php?codigo=' + d.codigo)).json();
-                        if (s.pago) { clearInterval(t); $('pix').innerHTML = '<h2>Pagamento confirmado! 🎉</h2>'; }
-                    } catch (_) {}
-                }, 5000);
-            }
+            mostrarPix($('form'), d, 'Inscrição registrada!');
             return;
         }
         $('msg').textContent = d.message;

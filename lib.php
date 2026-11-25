@@ -12,10 +12,16 @@ function env($chave, $padrao = '') {
     return $v !== false && $v !== '' ? $v : ($arquivo[$chave] ?? $padrao);
 }
 
+// APP_ENV=dev | prod (padrão prod, o lado seguro)
+function ehDev() {
+    return strtolower(env('APP_ENV', 'prod')) === 'dev';
+}
+
 function config() {
     return [
         'db' => ['host' => env('DB_HOST', 'localhost'), 'port' => env('DB_PORT', 3306), 'nome' => env('DB_NAME'), 'usuario' => env('DB_USER'), 'senha' => env('DB_PASS')],
-        'mp' => ['access_token' => env('MP_ACCESS_TOKEN'), 'email_pagador' => env('MP_EMAIL_PAGADOR', 'inscricoes@icravivalista.com.br')],
+        // Em dev, usa as credenciais de teste do Mercado Pago se existirem
+        'mp' => ['access_token' => (ehDev() ? env('MP_ACCESS_TOKEN_TEST') : '') ?: env('MP_ACCESS_TOKEN'),'email_pagador' => env('MP_EMAIL_PAGADOR', 'inscricoes@icravivalista.com.br')],
     ];
 }
 function responder($dados, $codigoHttp = 200) {
@@ -32,11 +38,29 @@ function lerJson() {
     return $data;
 }
 
+function conectar($c) {
+    $conn = new PDO("mysql:host={$c['host']};port={$c['port']};charset=utf8mb4", $c['usuario'], $c['senha'], [PDO::ATTR_TIMEOUT => 5]);
+    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    if (!empty($c['criar'])) $conn->exec("CREATE DATABASE IF NOT EXISTS `{$c['nome']}` CHARACTER SET utf8mb4");
+    $conn->exec("USE `{$c['nome']}`");
+    return $conn;
+}
+
 function db() {
     static $conn = null;
     if ($conn === null) {
         $c = config()['db'];
-        $conn = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['nome']};charset=utf8mb4", $c['usuario'], $c['senha']);
+        $dev = ehDev();
+        // Em dev: se o .env aponta para localhost ou o servidor do .env falha, usa o MySQL local (XAMPP).
+        // Padrão do XAMPP (root sem senha); sobrescreva com DB_LOCAL_* no .env.
+        $local = ['host' => '127.0.0.1', 'port' => env('DB_LOCAL_PORT', 3306), 'nome' => env('DB_LOCAL_NAME', 'icrbf_eventos'),
+                  'usuario' => env('DB_LOCAL_USER', 'root'), 'senha' => env('DB_LOCAL_PASS', ''), 'criar' => true];
+        $usaLocal = $dev && in_array($c['host'], ['localhost', '127.0.0.1', '::1'], true);
+        if (!$usaLocal) {
+            try { $conn = conectar($c); }
+            catch (PDOException $e) { if (!$dev) throw $e; error_log("DB do .env falhou, usando local: " . $e->getMessage()); $usaLocal = true; }
+        }
+        if ($usaLocal) $conn = conectar($local);
         $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $conn->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
         $conn->exec("SET NAMES 'utf8mb4' COLLATE 'utf8mb4_unicode_ci'");
@@ -104,7 +128,7 @@ function mpChamar($metodo, $caminho, $corpo = null, $idempotencia = null) {
 }
 
 // Cria o pedido (Orders API) com pagamento Pix. Valor e código vêm do banco, nunca do navegador.
-function criarPix($conn, $codigo, $nome, $valor) {
+function criarPix($conn, $codigo, $nome, $valor, $idempotencia = null) {
     $c = config();
     $v = number_format((float) $valor, 2, '.', '');
     $corpo = [
@@ -120,7 +144,7 @@ function criarPix($conn, $codigo, $nome, $valor) {
             'expiration_time' => 'P1D',
         ]]],
     ];
-    $o = mpChamar('POST', '/v1/orders', $corpo, $codigo);
+    $o = mpChamar('POST', '/v1/orders', $corpo, $idempotencia ?: $codigo);
     $conn->prepare("UPDATE Confraternizacao_Virada_26_27 SET mp_order_id = ? WHERE codigo = ?")->execute([$o['id'], $codigo]);
     $pm = $o['transactions']['payments'][0]['payment_method'];
     return ['copia_cola' => $pm['qr_code'], 'qr_base64' => $pm['qr_code_base64']];
